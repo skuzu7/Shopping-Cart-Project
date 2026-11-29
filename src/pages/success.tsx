@@ -1,71 +1,30 @@
-import { ImageContainer, SuccessContainer } from '@/styles/pages/success'
-import axios from 'axios'
-import { GetServerSideProps } from 'next'
+import { SuccessContainer } from '@/styles/pages/success'
+import type { GetServerSideProps } from 'next'
 import Link from 'next/link'
-import Image from 'next/image' // Importe o componente Image corretamente
-import { stripeAuthorizationHeader } from '@/lib/stripe'
+import stripe from '@/lib/stripe'
 
-interface SuccessProps {
-  name: string
-  productName: string
-  image: string
-}
-export default function Success({ name, productName, image }: SuccessProps) {
+export default function Success() {
   return (
     <SuccessContainer>
-      <h1>Compra efetuada</h1>
-      <ImageContainer>
-        <Image src={image} alt={productName} width={120} height={110} />
-      </ImageContainer>
-      <p>
-        Uhu, <strong>{name}</strong>, seu <strong>{productName}</strong> já está
-        a caminho da sua casa.
-      </p>
-      <Link href={'/'}>Voltar ao catálogo</Link>
+      <h1>Pagamento confirmado</h1>
+      <p>Obrigado pela compra. Consulte a confirmação enviada pelo Stripe.</p>
+      <Link href="/">Voltar ao catálogo</Link>
     </SuccessContainer>
   )
 }
 
-export const getServerSideProps: GetServerSideProps = async ({ query }) => {
-  const sessionId = query.session_id
+export const getServerSideProps: GetServerSideProps = async ({ query, res }) => {
+  res.setHeader('Cache-Control', 'private, no-store')
+  const id = query.session_id
+  if (typeof id !== 'string' || !/^cs_(?:test_|live_)?[A-Za-z0-9]{1,250}$/.test(id)) {
+    return { notFound: true }
+  }
   try {
-    const response = await axios.get(
-      `https://api.stripe.com/v1/checkout/sessions/${sessionId}?expand[]=line_items`,
-      {
-        headers: stripeAuthorizationHeader(),
-      },
-    )
-
-    const session = response.data
-
-    const lineItems = session.line_items
-
-    const name = session.customer_details.name
-    const productName = lineItems.data[0].description
-
-    const productId = lineItems.data[0].price.product
-
-    const productResponse = await axios.get(
-      `https://api.stripe.com/v1/products/${productId}`,
-      {
-        headers: stripeAuthorizationHeader(),
-      },
-    )
-    const productData = productResponse.data
-    const image = productData.images[0]
-    console.log(image, 'image')
-
-    return {
-      props: {
-        name,
-        productName,
-        image,
-      },
-    }
-  } catch (error) {
-    console.error('Error fetching session data:', error)
-    return {
-      props: {},
-    }
+    const session = await stripe.checkout.sessions.retrieve(id)
+    if (session.payment_status !== 'paid' || session.status !== 'complete') return { notFound: true }
+    // A session ID is not customer authentication; do not return customer PII.
+    return { props: {} }
+  } catch {
+    return { notFound: true }
   }
 }
